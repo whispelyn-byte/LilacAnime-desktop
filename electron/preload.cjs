@@ -79,6 +79,7 @@ contextBridge.exposeInMainWorld('lilac', {
   chooseVideo: async () => (await ipcRenderer.invoke('file:video'))?.url || null,
   chooseSubtitle: async () => (await ipcRenderer.invoke('file:subtitle'))?.url || null,
   chooseSubtitleDetails: () => ipcRenderer.invoke('file:subtitle'),
+  findNextLocalSubtitle: request => ipcRenderer.invoke('file:next-subtitle', request),
   setWindowTheme: light => ipcRenderer.invoke('window:theme', Boolean(light)),
   setWindowButtons: mode => ipcRenderer.invoke('window:buttons', String(mode || 'page')),
   updateState: () => ipcRenderer.invoke('update:state'),

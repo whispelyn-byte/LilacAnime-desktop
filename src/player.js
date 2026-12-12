@@ -88,6 +88,10 @@ function syncPlayerSettingsUI() {
   const seconds = Number(localStorage.getItem('seekSeconds') || 10);
   $('#psSeekLabel').textContent = `${seconds}초`; $('#psSeekSeconds').value = String(seconds);
   $$('#psSeekSteps button').forEach(button => button.classList.toggle('selected', Number(button.dataset.seek) === seconds));
+  const vSeconds = vSeekSeconds();
+  if ($('#psVSeekLabel')) $('#psVSeekLabel').textContent = `${vSeconds}초`;
+  if ($('#psVSeekSeconds')) $('#psVSeekSeconds').value = String(vSeconds);
+  $$('#psVSeekSteps button').forEach(button => button.classList.toggle('selected', Number(button.dataset.vSeek) === vSeconds));
   renderQualityChoices();
   renderVideoServers();
   renderDiscoveredFonts();
@@ -258,6 +262,7 @@ async function switchSubtitleSource(source) {
   // and English tracks), with the side 자막 자동 번역 picks or whichever is set up; the series goes on in it. Not kept as
   // the default source (each episode's translation is looked for first anyway).
   if (source === 'ai') {
+    currentPlaybackContext.localSubtitlePath = '';
     const key = subtitleStoreKey(), requestId = playbackRequestId; currentPlaybackContext.sheetSource = null; pressSubtitleSource('ai'); preferAiSubtitle(true); renderSubtitleSheet();
     const translated = (key ? await window.lilac.savedSubtitles(key).catch(() => []) : []).find(item => item.source === 'gemini');
     if (translated) { applySavedSubtitle(translated); return; }
@@ -268,6 +273,7 @@ async function switchSubtitleSource(source) {
     return;
   }
   // The list of a source with several to pick from opens under the chips.
+  if (source !== 'user') currentPlaybackContext.localSubtitlePath = '';
   currentPlaybackContext.sheetSource = ['reanime', 'anissia'].includes(source) ? source : null; pressSubtitleSource(source); renderSubtitleSheet();
   if (KOREAN_SOURCES.includes(source)) preferAiSubtitle(false); // back to a Korean subtitle (see prefersAiSubtitle)
   localStorage.setItem('subtitleSource', source);
@@ -476,7 +482,9 @@ $('#episodePanel').addEventListener('pointerdown', event => event.stopPropagatio
 async function playSiblingEpisode(episode) {
   if (!episode) return;
   const episodes = currentPlaybackContext.seriesEpisodes || [], title = currentPlaybackContext.subtitleTitle || $('#playerTitle').textContent.split(' · ')[0];
-  const context = { episode, subtitleTitle: title, image: currentPlaybackContext.image || '', seriesEpisodes: episodes, comparisonEpisodes: nearbyEpisodes(episodes, episode), resolveKind: currentPlaybackContext.resolveKind, anime: currentPlaybackContext.anime };
+  const localSubtitlePath = currentPlaybackContext.localSubtitlePath || '';
+  const localSubtitleEpisode = currentPlaybackContext.localSubtitleEpisode ?? episodeNumberOf(currentPlaybackContext.episode);
+  const context = { episode, subtitleTitle: title, image: currentPlaybackContext.image || '', seriesEpisodes: episodes, comparisonEpisodes: nearbyEpisodes(episodes, episode), resolveKind: currentPlaybackContext.resolveKind, anime: currentPlaybackContext.anime, ...(localSubtitlePath ? { localSubtitlePath, localSubtitleEpisode } : {}) };
   $('#downloadStatus').textContent = `${episodeTitle(episode)}를 준비하는 중...`;
   await resolveIntoPlayer(() => context.resolveKind === 'linkkf' ? window.lilac.linkkfResolve(episode) : window.lilac.providerResolve(episode), `${title} · ${episodeTitle(episode)}`, context, title, episodeNumberOf(episode) || 1);
 }
@@ -936,6 +944,11 @@ window.addEventListener('blur', () => finishSpaceHold(false));
 document.addEventListener('visibilitychange', () => { if (document.hidden) finishSpaceHold(false); });
 for (const name of ['pause', 'ended', 'emptied', 'loadstart']) $('#video').addEventListener(name, () => finishSpaceHold(false));
 
+function vSeekSeconds() {
+  const raw = Number(localStorage.getItem('vSeekSeconds'));
+  return Number.isFinite(raw) && raw >= 1 ? Math.min(600, Math.round(raw)) : 30;
+}
+
 function handlePlayerKey(event) {
   const video = $('#video'), key = event.key, player = $('#immersivePlayer');
   if (playerLocked) { event.preventDefault(); flashUnlockButton(); return; }
@@ -986,6 +999,12 @@ function handlePlayerKey(event) {
   const letter = event.ctrlKey || event.altKey || event.metaKey ? '' : /^Key[A-Z]$/.test(event.code) ? event.code.slice(3).toLowerCase() : /^(?:Digit|Numpad)[0-9]$/.test(event.code) ? event.code.slice(-1) : event.code === 'BracketLeft' ? '[' : event.code === 'BracketRight' ? ']' : key.toLowerCase();
   if (letter === 'f') { $('#fullscreenPlayer').click(); showPlayerControls(); return; }
   if (letter === 'm') { $('#mutePlayer').click(); showPlayerControls(); return; }
+  if (letter === 'v') {
+    event.preventDefault();
+    const seconds = vSeekSeconds();
+    const target = Math.min(video.duration || Infinity, Math.max(0, video.currentTime + seconds));
+    seekPlayer(target); showSeekHint(seconds, target); return;
+  }
   // C: subtitles on / off; Z / X: subtitles half a second earlier / later (the 자막 싱크 setting); S: skip the opening or
   // ending on screen; P: screenshot; 0-9: to that tenth of the episode; [ / ]: slower / faster. Each says what it did.
   if (letter === 'c') { const box = $('#subtitleEnabled'); box.checked = !box.checked; box.dispatchEvent(new Event('change')); toast(box.checked ? '자막을 켰어요' : '자막을 껐어요'); return; }
@@ -1089,6 +1108,14 @@ function setSeekSeconds(value) {
 }
 $$('#psSeekSteps button').forEach(button => button.onclick = () => setSeekSeconds(button.dataset.seek));
 $('#psSeekSeconds').onchange = event => setSeekSeconds(event.target.value);
+function setVSeekSeconds(value) {
+  const seconds = Math.min(600, Math.max(1, Math.round(Number(value)) || 30));
+  localStorage.setItem('vSeekSeconds', String(seconds));
+  if ($('#vSeekSeconds')) $('#vSeekSeconds').value = String(seconds);
+  syncPlayerSettingsUI();
+}
+$$('#psVSeekSteps button').forEach(button => button.onclick = () => setVSeekSeconds(button.dataset.vSeek));
+if ($('#psVSeekSeconds')) $('#psVSeekSeconds').onchange = event => setVSeekSeconds(event.target.value);
 $$('#psSubtitleSources button').forEach(button => button.onclick = () => selectSubtitleSource(button.dataset.source));
 $('#psSubtitleSync').onchange = event => { setSubtitleSync(event.target.value); syncPlayerSettingsUI(); };
 $('#psSubtitleSize').oninput = event => { setSubtitleSetting('subtitleSize', event.target.value); applyCueStyle(); window.LilacAss?.setScale(assFontScale()); };

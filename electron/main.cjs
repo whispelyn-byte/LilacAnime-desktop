@@ -22,6 +22,7 @@ const { createTmdbClient } = require('./tmdb-client.cjs');
 const { createAnilistClient } = require('./anilist-client.cjs');
 const { DesktopState } = require('./desktop-state.cjs');
 const { communityEpisodes, communityFileEpisode, communityLinkEpisodes, planCommunityLinks, pickCommunityFile, selectCommunityFile, COMMUNITY_FONT } = require('./community-matching.cjs');
+const { findMatchingLocalSubtitle } = require('./local-subtitle-match.cjs');
 let desktopState;
 const { compareRelease, releaseDate } = require('../src/anime-metadata.js');
 let catalogUpdates;
@@ -3327,19 +3328,29 @@ app.whenReady().then(async () => {
     });
     return result.canceled ? null : { path: result.filePaths[0], url: pathToFileURL(result.filePaths[0]).href };
   });
+  // Copies a user-selected (or auto-matched) subtitle file and any adjacent ASS fonts into app-managed storage.
+  function importLocalSubtitleFile(source) {
+    const dir = path.join(app.getPath('userData'), 'subtitles', 'user', `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`), copy = path.join(dir, path.basename(source));
+    fs.mkdirSync(dir, { recursive: true }); fs.copyFileSync(source, copy);
+    if (/\.(ass|ssa)$/i.test(source)) for (const name of fs.readdirSync(path.dirname(source)).filter(name => /\.(ttf|otf|ttc|woff2?)$/i.test(name)).slice(0, 60)) try { fs.copyFileSync(path.join(path.dirname(source), name), path.join(dir, name)); } catch { /* the ASS file still shows */ }
+    return subtitleResult(copy, { originalPath: source, fileName: path.basename(source) });
+  }
   ipcMain.handle('file:subtitle', async () => {
     const result = await dialog.showOpenDialog({
       title: '자막 선택',
       properties: ['openFile'],
       filters: [{ name: 'Subtitle', extensions: ['vtt', 'srt', 'ass', 'ssa', 'smi', 'sami'] }]
     });
-    if(result.canceled)return null;
-    // Copied into the app's subtitles (with the fonts beside an ASS file), so its VTT copy is made there rather than in the
-    // user's folder and it can be translated like any other subtitle.
-    const source=result.filePaths[0],dir=path.join(app.getPath('userData'),'subtitles','user',String(Date.now())),copy=path.join(dir,path.basename(source));
-    fs.mkdirSync(dir,{recursive:true});fs.copyFileSync(source,copy);
-    if(/\.(ass|ssa)$/i.test(source))for(const name of fs.readdirSync(path.dirname(source)).filter(name=>/\.(ttf|otf|ttc|woff2?)$/i.test(name)).slice(0,60))try{fs.copyFileSync(path.join(path.dirname(source),name),path.join(dir,name))}catch{/* the ASS file still shows */}
-    return subtitleResult(copy);
+    if (result.canceled) return null;
+    return importLocalSubtitleFile(result.filePaths[0]);
+  });
+  ipcMain.handle('file:next-subtitle', (_, request = {}) => {
+    const matched = findMatchingLocalSubtitle({
+      basePath: String(request?.basePath || ''),
+      fromEpisode: request?.fromEpisode ?? null,
+      targetEpisode: request?.targetEpisode ?? null
+    });
+    return matched && fs.existsSync(matched) ? importLocalSubtitleFile(matched) : null;
   });
   // Default ASS font: the user's choice (설정 > 기본 자막 폰트) or a Korean system font,
   // since libass' bundled fallback font has no Hangul glyphs.

@@ -343,3 +343,115 @@ test('manual seeks suppress only the destination skip segment and reset for a ne
   context.seekPlayer(20); context.resetAutoSkipState(); update(op, 20); now += 3000; update(op, 23);
   assert.equal(video.currentTime, 90, 'new playback clears the exemption');
 });
+
+test('V key seeks forward by vSeekSeconds (default 30s) and ignores typing inputs', () => {
+  const h = setup(), seeks = [], hints = [];
+  h.video.currentTime = 100; h.video.duration = 200;
+  h.context.seekPlayer = target => { seeks.push(target); h.video.currentTime = target; };
+  h.context.showSeekHint = (seconds, target) => hints.push({ seconds, target });
+  const vKey = (overrides = {}) => ({ key: 'v', code: 'KeyV', preventDefault() { this.prevented = true; }, ...overrides });
+
+  // Default 30 seconds, including Korean IME ('ㅍ' on KeyV)
+  const first = vKey({ key: 'ㅍ' });
+  h.context.handlePlayerKey(first);
+  assert.equal(first.prevented, true);
+  assert.deepEqual(seeks, [130]);
+  assert.deepEqual(hints, [{ seconds: 30, target: 130 }]);
+
+  // Custom vSeekSeconds clamped to video duration
+  h.storage.set('vSeekSeconds', '90');
+  h.context.handlePlayerKey(vKey());
+  assert.deepEqual(seeks, [130, 200]);
+  assert.deepEqual(hints.at(-1), { seconds: 90, target: 200 });
+
+  // Ignored when focused in text/search/number inputs, textarea, select, or contentEditable
+  for (const active of [
+    { tagName: 'INPUT', type: 'text' },
+    { tagName: 'INPUT', type: 'search' },
+    { tagName: 'INPUT', type: 'number' },
+    { tagName: 'TEXTAREA' },
+    { tagName: 'SELECT' },
+    { tagName: 'DIV', isContentEditable: true }
+  ]) {
+    h.document.activeElement = active;
+    const ev = vKey();
+    h.context.handlePlayerKey(ev);
+    assert.equal(ev.prevented, undefined);
+  }
+  assert.equal(seeks.length, 2);
+
+  // Ignored with modifier keys
+  h.document.activeElement = { tagName: 'BODY', matches: () => false };
+  const mod = vKey({ ctrlKey: true });
+  h.context.handlePlayerKey(mod);
+  assert.equal(mod.prevented, undefined);
+  assert.equal(seeks.length, 2);
+});
+
+test('V-key seek controls exist in settings and sync localStorage', () => {
+  const $html = require('cheerio').load(fs.readFileSync(path.join(__dirname, '../src/index.html'), 'utf8'));
+  assert.equal($html('#vSeekSeconds').attr('type'), 'number');
+  assert.equal($html('#psVSeekSeconds').attr('type'), 'number');
+  assert.ok($html('#psVSeekSteps button').length >= 3);
+
+  const h = setup(), original$ = h.context.$;
+  const label = { textContent: '' }, psInput = { value: '' }, mainInput = { value: '' };
+  const stepButtons = $html('#psVSeekSteps button').map((_, node) => ({
+    dataset: { vSeek: $html(node).attr('data-v-seek') },
+    classList: classList()
+  })).get();
+  const map = { '#psVSeekLabel': label, '#psVSeekSeconds': psInput, '#vSeekSeconds': mainInput };
+  h.context.$ = selector => map[selector] || original$(selector);
+  h.context.$$ = selector => selector === '#psVSeekSteps button' ? stepButtons : [];
+  h.context.syncPlayerSettingsUI = () => {
+    const s = h.context.vSeekSeconds();
+    label.textContent = `${s}초`;
+    psInput.value = String(s);
+    stepButtons.forEach(b => b.classList.toggle('selected', Number(b.dataset.vSeek) === s));
+  };
+  vm.runInContext(section('function setVSeekSeconds(', "if ($('#psVSeekSeconds'))") + "\nif ($('#psVSeekSeconds')) $('#psVSeekSeconds').onchange = event => setVSeekSeconds(event.target.value);", h.context);
+
+  stepButtons.find(b => b.dataset.vSeek === '60').onclick();
+  assert.equal(h.storage.get('vSeekSeconds'), '60');
+  assert.equal(mainInput.value, '60');
+  assert.equal(psInput.value, '60');
+  assert.equal(label.textContent, '60초');
+  assert.equal(stepButtons.find(b => b.dataset.vSeek === '60').classList.contains('selected'), true);
+
+  psInput.onchange({ target: { value: '9999' } });
+  assert.equal(h.storage.get('vSeekSeconds'), '600');
+});
+
+test('showSyncDone auto-dismisses after 2 seconds without waiting for confirm button', () => {
+  const h = setup();
+  const appSource = fs.readFileSync(path.join(__dirname, '../src/app.js'), 'utf8');
+  const first = appSource.indexOf('function showSyncDone(');
+  const end = appSource.indexOf('// The site\'s own dialogue track', first);
+  const box = { classList: classList('hidden') };
+  const textEl = { textContent: '' };
+  const applyBtn = { textContent: '', onclick: null, classList: classList() };
+  const dismissBtn = { textContent: '', onclick: null, classList: classList() };
+  const map = { '#subtitleOffer': box, '#subtitleOfferText': textEl, '#subtitleOfferApply': applyBtn, '#subtitleOfferDismiss': dismissBtn };
+  h.context.$ = selector => map[selector];
+  h.context.offerKoreanSubtitle = {};
+  h.context.toast = () => {};
+  vm.runInContext(appSource.slice(first, end), h.context);
+
+  let undone = 0;
+  h.context.showSyncDone('자막 싱크를 자동으로 맞췄어요 (1.20초 앞당김)', () => { undone++; return true; });
+  assert.equal(box.classList.contains('hidden'), false);
+  assert.equal(dismissBtn.classList.contains('hidden'), true);
+  assert.equal(applyBtn.textContent, '되돌리기');
+
+  h.advance(1999);
+  assert.equal(box.classList.contains('hidden'), false);
+  h.advance(1);
+  assert.equal(box.classList.contains('hidden'), true);
+  assert.equal(undone, 0);
+
+  // Undo still works while visible
+  h.context.showSyncDone('자막 싱크를 자동으로 맞췄어요 (0.50초 늦춤)', () => { undone++; return true; });
+  applyBtn.onclick();
+  assert.equal(undone, 1);
+  assert.equal(box.classList.contains('hidden'), true);
+});

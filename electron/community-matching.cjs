@@ -170,4 +170,4 @@ function selectCommunityFile(files, { episode, strict = false, bundle = false, s
   return null;
 }
 
-module.exports = { communityEpisodes, communityFileEpisode, communityLinkEpisodes, planCommunityLinks, pickCommunityFile, selectCommunityFile, COMMUNITY_EXTRA, COMMUNITY_FONT };
+module.exports = { communityEpisodes, communityFileEpisode, communityLinkEpisodes, planCommunityLinks, pickCommunityFile, selectCommunityFile, seriesEpisodes, COMMUNITY_EXTRA, COMMUNITY_FONT };
