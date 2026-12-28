@@ -577,6 +577,16 @@ function firstFound(...searches){return new Promise(resolve=>{let left=searches.
 function otherSiteKorean(episode,anime){return firstFound(crossSiteTracksFor(episode,anime).then(result=>(result?.tracks||[]).some(isKoreanTrack)?{source:'track'}:null,()=>null),koreanSiteTracksFor(episode,anime).then(list=>list.some(isKoreanTrack)?{source:'track'}:null,()=>null))}
 async function resolveIntoPlayer(resolver,name,context={},subtitleTitle='',episode=1){
   const requestId=showPendingPlayer(name,context);
+  const remote=['miruro','reanime'].includes(context.episode?.provider);
+  const deadline=remote?setTimeout(()=>{
+    if(requestId!==playbackRequestId)return;
+    ++playbackRequestId;
+    currentPlaybackContext.resolving=false;
+    $('#playerEmpty').classList.remove('hidden');
+    $('#playerEmpty p').textContent='영상 서버 응답 시간이 초과됐어요';
+    $('#playerMeta').textContent='다른 콘텐츠 소스를 선택해 주세요';
+    $('#downloadStatus').textContent='서버 연결 시간 초과';
+  },45000):null;
   const searchTitle=subtitleTitle||context.subtitleTitle||name.split(' · ')[0];
   const blogSearch=['ohli24','linkani'].includes(context.episode?.provider)?Promise.resolve(null):onlineSubtitleFor(searchTitle,episode,context.anime?{provider:context.anime.provider,id:context.anime.id,title:context.anime.title||context.anime.title_english||'',anilistId:context.anime.anilistId||null,malId:context.anime.malId||null}:null).catch(()=>null);
   // The other sites' tracks are asked at once too: a Korean one is a Korean subtitle for the video server's choice.
@@ -595,6 +605,16 @@ async function resolveIntoPlayer(resolver,name,context={},subtitleTitle='',episo
     if(downloaded?.status==='completed')$('#downloadStatus').textContent='다운로드한 영상 재생 중';
     currentPlaybackContext.subtitleTracks=stream.subtitleTracks||[];currentPlaybackContext.subtitleReferer=stream.referer||'';renderSubtitleTracks();loadMissingSubtitleTracks();
     currentPlaybackContext.videoServers=stream.servers||[];currentPlaybackContext.videoServer=stream.server||'';if(typeof renderVideoServers==='function')renderVideoServers();
+    if(remote&&!currentPlaybackContext.offline){
+      const active=currentPlaybackContext;
+      setTimeout(async()=>{
+        if(active!==currentPlaybackContext||!$('#playerView').classList.contains('active')||$('#video').readyState>=2)return;
+        if(active.episode.provider==='miruro'&&await recoverMiruroServer())return;
+        if(active!==currentPlaybackContext)return;
+        $('#playerEmpty').classList.remove('hidden');
+        $('#playerEmpty p').textContent='영상이 시작되지 않았어요. 다른 서버나 콘텐츠 소스를 선택해 주세요.';
+      },20000);
+    }
     ensureSubtitle(stream,searchTitle,episode);
   }catch(error){
     if(requestId!==playbackRequestId)return;
@@ -603,7 +623,7 @@ async function resolveIntoPlayer(resolver,name,context={},subtitleTitle='',episo
     $('#playerEmpty').classList.remove('hidden');$('#playerEmpty p').textContent='영상을 불러오지 못했어요';
     $('#playerMeta').textContent='뒤로 가서 다른 회차를 선택해 주세요';$('#downloadStatus').textContent=message;
     toast(`재생 실패: ${message}`);
-  }
+  }finally{clearTimeout(deadline)}
 }
 
 function play(src,name='직접 재생',context={}) {

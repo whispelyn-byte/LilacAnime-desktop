@@ -1,4 +1,4 @@
-# Builds the Windows installer, the macOS disk images (Apple Silicon and Intel) and the Linux .deb packages (x64, arm64).
+# Builds the Windows installer, the macOS disk images (Apple Silicon and Intel) and the Linux x64 AppImage and .deb packages (x64, arm64).
 # - A pushed tag v* (e.g. v0.5.2): the files go to that tag's GitHub release. With no release yet a draft is made
 #   (write the notes and publish it); an existing one gets the .dmg and .deb files, and the .exe only when it has none yet
 #   (one uploaded by hand is kept).
@@ -30,9 +30,12 @@ jobs:
             files: dist/LilacAnime-mac-x64.dmg
           - os: ubuntu-22.04 # an older glibc, so the .deb runs on older distributions too
             script: dist:linux
-            files: dist/LilacAnime-linux-amd64.deb
+            files: |
+              dist/LilacAnime-linux-amd64.deb
+              dist/*.AppImage
           - os: ubuntu-22.04-arm
             script: dist:linux
+            targets: deb --arm64
             files: dist/LilacAnime-linux-arm64.deb
     runs-on: ${{ matrix.os }}
     steps:
@@ -43,7 +46,7 @@ jobs:
           cache: npm
       - run: npm ci
       # No Apple Developer certificate: the Mac app is signed ad hoc (package.json: mac.identity "-").
-      - run: npm run ${{ matrix.script }} -- --publish never
+      - run: npm run ${{ matrix.script }} -- ${{ matrix.targets }} --publish never
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.os }}
@@ -70,7 +73,7 @@ jobs:
             gh release create "$TAG" out/* --draft --title "$TAG" --notes ""
             exit 0
           fi
-          gh release upload "$TAG" out/*.dmg out/*.deb --clobber
+          gh release upload "$TAG" out/*.dmg out/*.deb out/*.AppImage --clobber
           if gh release view "$TAG" --json assets --jq '.assets[].name' | grep -qi '\.exe$'; then
             echo "The release already has an .exe; it is kept."
           else

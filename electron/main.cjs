@@ -1448,15 +1448,17 @@ async function tmdbPick(query,kind,options={}){
   const [enRoot,koRoot]=await Promise.all([tmdbFetch(`/search/${kind}`,{query,language:'en-US',include_adult:'false'},options),tmdbFetch(`/search/${kind}`,{query,language:'ko-KR',include_adult:'false'},options)]);
   const japanese=item=>Number(item.origin_country?.includes?.('JP')||item.original_language==='ja');
   const animation=(enRoot?.results||[]).filter(item=>(item.genre_ids||[]).includes(16)),wantedKey=titleCompareKey(query),nameKey=item=>titleCompareKey(item.name||item.title||'');
-  const pick=animation.find(item=>nameKey(item)===wantedKey)||animation.slice().sort((a,b)=>japanese(b)-japanese(a))[0];
+  const pick=animation.find(item=>nameKey(item)===wantedKey)||(options.exact?null:animation.slice().sort((a,b)=>japanese(b)-japanese(a))[0]);
   return pick?(koRoot?.results||[]).find(item=>item.id===pick.id)||pick:null;
 }
-async function tmdbKoreanTitles(titles,{light=false,background=false}={}){
+async function tmdbKoreanTitles(titles,{light=false,background=false,type=''}={}){
   const options={background};
   const found=[];
-  for(const query of tmdbQueries(titles)){
-    for(const kind of ['tv','movie']){
-      const pick=await tmdbPick(query,kind,options),results=pick?[pick]:[];
+  const standalone=/^(movie|film|ova|oad|special|music)$/i.test(type);
+  const queries=standalone?titles.filter(Boolean):tmdbQueries(titles);
+  for(const query of queries){
+    for(const kind of standalone?['movie']:['tv','movie']){
+      const pick=await tmdbPick(query,kind,{...options,exact:standalone}),results=pick?[pick]:[];
       // Everything after the first title must not name another season of the same franchise.
       const add=name=>{name=String(name||'').trim();if(/[가-힣]{2}/.test(name)&&!found.includes(name)&&!siblingTitle(found[0],name))found.push(name)};
       if(kind==='tv'&&results[0])add(await tmdbSeasonTitle(results[0].id,titles[0],options).catch(()=>''));
@@ -1748,7 +1750,7 @@ function rememberKoreanDisplayTitle(anime={},ko=''){
 }
 // report.unanswered: AniList did not answer (its limit, no connection), so "no Korean name" is not known yet.
 async function displayKoreanTitle(title,anime,report={}){
-  if(tmdbKey()){const found=(await tmdbKoreanTitles([title],{light:true}).catch(()=>[])).find(hasHangul);if(found)return found}
+  if(tmdbKey()){const found=(await tmdbKoreanTitles([title],{light:true,type:anime.type}).catch(()=>[])).find(hasHangul);if(found)return found}
   // Anissia's name (by the Japanese title) when the card has the Japanese title or comes from Re:Anime or Miruro.
   if(anime.title_japanese||['reanime','miruro'].includes(anime.provider)){const found=await anissiaKoreanTitle(anime,title).catch(()=>'');if(found)return found}
   const clean=cleanKoreanTitle;
@@ -1762,15 +1764,16 @@ async function resolveDisplayTitle(anime={}){
   // Names are shown cleaned and with their season (see withSeason). TMDB's name comes first: one filled in from Wikidata
   // by the catalog index, or kept from before names said where they came from, is looked up again once (with a TMDB key).
   // A work kept without a Korean name from before Anissia was asked is looked up again once.
-  const stale=cached&&!hasHangul(title)&&(tmdbKey()&&(!cached.src||cached.src==='wikidata')||!cached.ko&&!cached.anissia);
+  const standalone=/^(movie|film|ova|oad|special|music)$/i.test(anime.type);
+  const stale=cached&&!hasHangul(title)&&(standalone&&!cached.exact||tmdbKey()&&(!cached.src||cached.src==='wikidata')||!cached.ko&&!cached.anissia);
   if(cached&&!stale&&Date.now()-cached.time<DISPLAY_TITLE_TTL)return {key,ko:withSeason(cached.ko||'',title,anime.type),en:cached.en||''};
   const report={};
   const ko=hasHangul(title)?title:await displayKoreanTitle(title,anime,report).catch(()=>{report.unanswered=true;return ''});
   const en=await englishTitleFor(anime).catch(()=>'');
-  const merged={ko:ko||cached?.ko||'',en:en||cached?.en||''};
+  const merged={ko:ko||(standalone?'':cached?.ko)||'',en:en||cached?.en||''};
   // A miss is kept for the week only when the lookup was answered: AniList's limit (30 requests a minute, easily met by
   // a page of cards) used to leave a work without its Korean name for seven days.
-  if(merged.ko||!report.unanswered){store[key]={...merged,src:'lookup',anissia:true,time:Date.now()};saveDisplayTitles()}
+  if(merged.ko||!report.unanswered){store[key]={...merged,src:'lookup',exact:standalone,anissia:true,time:Date.now()};saveDisplayTitles()}
   merged.ko=withSeason(merged.ko,title,anime.type);
   return {key,...merged};
 }
@@ -1951,7 +1954,7 @@ async function lookupCatalogKorean(provider){
         // A failed series-page request must not cache a miss for an incomplete slug title.
         if(item.slugTitle){await CATALOGS[provider].title?.(item);titled=true}
         stage='tmdb';
-        const ko=(await tmdbKoreanTitles([item.title],{light:true,background:true})).find(hasHangul);
+        const ko=(await tmdbKoreanTitles([item.title],{light:true,background:true,type:item.type})).find(hasHangul);
         index.tried[item.id]={time:Date.now()};if(ko)storeIndexKorean(provider,item,ko,'tmdb');
       }catch(error){
         failed=true;

@@ -162,7 +162,7 @@ body.light .rail-arrow{color:var(--text)}
 
 /* Continue watching: wide stills with the progress under them. */
 #homeView .continue-rail{gap:10px}
-#homeView .continue-card{flex:0 0 clamp(250px,21vw,360px)}
+#homeView .continue-card{flex:0 0 clamp(250px,21vw,360px);min-width:0}
 #homeView .continue-thumb{height:auto;aspect-ratio:16/9;border-radius:var(--ott-radius);transition:transform .22s ease-out,box-shadow .22s ease-out}
 #homeView .continue-card:hover{position:relative;z-index:3}
 #homeView .continue-card:hover .continue-thumb{transform:scale(1.04);box-shadow:0 14px 34px #000000b3;filter:none}

@@ -17,7 +17,7 @@
     "predist:mac": "npm run vendor",
     "dist:mac": "electron-builder --mac dmg",
     "predist:linux": "npm run vendor",
-    "dist:linux": "electron-builder --linux deb",
+    "dist:linux": "electron-builder --linux",
     "prepack": "npm run vendor",
     "pack": "electron-builder --dir"
   },
@@ -71,8 +71,9 @@
       "executableName": "lilacanime",
       "maintainer": "whispelyn-byte <246124296+whispelyn-byte@users.noreply.github.com>",
       "synopsis": "LilacAnime 애니 라이브러리·플레이어",
-      "target": "deb"
+      "target": ["deb", "AppImage"]
     },
+    "appImage": {"artifactName": "LilacAnime-linux-x86_64.AppImage"},
     "deb": {
       "artifactName": "LilacAnime-linux-${arch}.${ext}"
     }
