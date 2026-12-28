@@ -1,6 +1,6 @@
 const { app, BrowserWindow, ipcMain, dialog, shell, session, net, Tray, Menu, screen, nativeImage, safeStorage } = require('electron');
 const path = require('path');
-const zlib = require('zlib');
+const { createMiruroApi, createHlsProbe } = require('./miruro-client.cjs');
 const cheerio = require('cheerio');
 const fs = require('fs');
 const { Readable } = require('stream');
@@ -82,10 +82,7 @@ const reanimeLive = url => String(url || '').replace(/^https?:\/\/(?:www\.)?rean
 const ANIMENOSUB_WEB = 'https://animenosub.to';
 const MIRURO_WEB = 'https://www.miruro.to';
 const ANDROID_WEBVIEW_UA = 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
-const resolvedStreamHeaders = new Map();
-// Headers of the Miruro stream playing in the main window. Its playlists and segments come from several hosts, so they
-// go on every video request of the player (see the session hooks) until another episode is resolved.
-let playerStreamHeaders = null;
+const playerHeaders = require('./player-headers.cjs').createPlayerHeaders();
 const malIdCache = new Map();
 // Every AniList question goes through this client: spaced, held back by the server's limit, shared and kept for ten
 // minutes. It throws when AniList did not answer, so a failure is never read (or kept) as "nothing found".
@@ -148,6 +145,9 @@ async function linkkfFetch(url, timeout = 30000) {
       return await response.json();
     } catch (error) {
       lastError = error;
+      if (['ENOTFOUND', 'EAI_AGAIN'].includes(error.cause?.code)) {
+        throw Object.assign(new Error('Linkkf 서버 주소를 찾지 못했습니다. 콘텐츠 소스에서 링크애니 등 다른 서비스를 선택해 주세요.'), {code: 'LINKKF_DNS'});
+      }
       if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 350 * (attempt + 1)));
     } finally { clearTimeout(timer); }
   }
@@ -226,7 +226,9 @@ async function providerFetch(url, { json = false, referer } = {}) {
       'User-Agent': LINKKF_UA, Accept: json ? 'application/json' : 'text/html,application/xhtml+xml',
       'Accept-Language': 'en-US,en;q=0.9,ko;q=0.7', Referer: referer || new URL(url).origin + '/'
     }};
-    const response = await Promise.resolve().then(() => net.fetch(url, options)).catch(error => { if (controller.signal.aborted) throw error; return fetch(url, options); });
+    const response = new URL(url).origin === ANIMENOSUB_WEB
+      ? await fetch(url, { signal: controller.signal })
+      : await net.fetch(url, options).catch(error => { if (controller.signal.aborted) throw error; return fetch(url, options); });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     // Awaited here, so the time limit also covers the body (a server that stalls mid-answer held the request for good).
     return await (json ? response.json() : response.text());
@@ -541,26 +543,9 @@ function animenosubServers(html,pageUrl){
 }
 
 // --- Miruro --------------------------------------------------------------------------------------------------------
-// The site's own catalog API (AniList data under Miruro ids). Answers are gzip XORed with "miruro/catalog"; lists take
-// 12 or 15 entries a page and are paged with a cursor. Asked from a hidden Miruro page in the background (miruro-browser).
-const MIRURO_KEY=Buffer.from('miruro/catalog');
-const miruroRequest=createMiruroBrowser({BrowserWindow});
-async function miruroApi(pathname,params={}){
-  // These mirrors share catalog IDs and media providers. Keep .to primary; retry a
-  // compatible mirror only for connection/server failures, never a bad catalog query.
-  let lastError;
-  for(const origin of [MIRURO_WEB,'https://www.miruro.tv','https://www.miruro.cx','https://www.miruro.bz']){
-    const url=new URL(`/api/v1/${pathname}`,origin);
-    for(const [key,value] of Object.entries(params))if(value!==undefined&&value!==null&&value!=='')url.searchParams.set(key,String(value));
-    try{
-      const {response,body:data}=await miruroRequest(url);
-      if(!response.ok){const error=new Error(`Miruro HTTP ${response.status}`);error.permanent=response.status>=400&&response.status<500&&![403,408,429].includes(response.status);throw error}
-      for(let i=0;i<data.length;i++)data[i]^=MIRURO_KEY[i%MIRURO_KEY.length];
-      return JSON.parse(zlib.gunzipSync(data).toString('utf8'));
-    }catch(error){if(error.permanent)throw error;lastError=error}
-  }
-  throw lastError;
-}
+const miruroRequest = createMiruroBrowser({BrowserWindow});
+const miruroApi = createMiruroApi(miruroRequest, MIRURO_WEB);
+const hlsProbe = createHlsProbe(fetch, LINKKF_UA);
 function miruroText(html=''){return String(html||'').replace(/<br\s*\/?>/gi,'\n').replace(/<[^>]+>/g,'').replace(/&mdash;/g,'—').replace(/&ndash;/g,'–').replace(/&quot;/g,'"').replace(/&#0?39;|&apos;/g,"'").replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&amp;/g,'&').trim()}
 function miruroItem(raw={}){
   const title=raw.title||{},native=title.native||'',externalId=key=>Number(raw.external_ids?.[key]?.[0])||null;
@@ -681,29 +666,8 @@ async function resolveMiruroEpisode(episode){
     probe:(server,signal)=>hlsProbe(server.url,server.headers,{signal})
   });
   miruroWorkingProvider=selected.server.provider;
-  return result(selected.server,episode.download?{program:selected.probe.program,mirror:true}:{hls:true});
+  return result(selected.server,episode.download?{program:selected.probe.program,mirror:true}:{hls:true,mediaOrigins:selected.probe.mediaOrigins});
 }
-// The best variant of an HLS playlist and the speed of one of its segments (KB/s). The variant is FFmpeg's program id
-// (variants in playlist order), so a download fetches one quality instead of all of them (Miruro masters list 1080p,
-// 720p and 360p).
-async function hlsProbe(url,headers={},options={}){
-  const get=async(target,timeout)=>{const response=await fetch(target,{signal:options.signal?AbortSignal.any([options.signal,AbortSignal.timeout(timeout)]):AbortSignal.timeout(timeout),headers:{'User-Agent':LINKKF_UA,...headers}});if(!response.ok)throw new Error(`HTTP ${response.status}`);return response};
-  const response=await get(url,6000),master=await response.text();url=response.url||url;
-  if(!master.trimStart().startsWith('#EXTM3U'))throw new Error('올바른 HLS 재생목록이 아닙니다.');
-  const variants=[...master.matchAll(/#EXT-X-STREAM-INF:([^\r\n]*)\r?\n\s*([^\r\n#][^\r\n]*)/g)].map(match=>({height:Number(match[1].match(/RESOLUTION=\d+x(\d+)/)?.[1])||0,bandwidth:Number(match[1].match(/BANDWIDTH=(\d+)/)?.[1])||0,uri:match[2].trim()}));
-  const program=variants.length?variants.reduce((best,item,index)=>(item.height-variants[best].height||item.bandwidth-variants[best].bandwidth)>0?index:best,0):null;
-  let base=program==null?url:new URL(variants[program].uri,url).href,media=master;
-  if(program!=null){const response=await get(base,6000);base=response.url||base;media=await response.text();}
-  if(!media.trimStart().startsWith('#EXTM3U'))throw new Error('올바른 영상 재생목록이 아닙니다.');
-  const segments=[...media.matchAll(/#EXTINF:([\d.]+)[^\r\n]*\r?\n(?:#[^\r\n]*\r?\n)*([^#\r\n]+)/g)].map(match=>({duration:Number(match[1]),uri:match[2].trim()}));
-  if(!segments.length)throw new Error('빈 재생목록');
-  const first=segments.length>4?3:0,samples=segments.slice(first,first+2);
-  const speeds=[];let size=0,duration=0;
-  for(const segment of samples){const started=Date.now(),bytes=(await(await get(new URL(segment.uri,base).href,6000)).arrayBuffer()).byteLength;if(!bytes)throw new Error('빈 영상 조각');size+=bytes;duration+=segment.duration;speeds.push(bytes/1024/Math.max(.05,(Date.now()-started)/1000));}
-  const bitrate=program==null?0:variants[program].bandwidth;
-  return {program:variants.length>1?program:null,speed:Math.min(...speeds),requiredSpeed:Math.max(bitrate/8/1024,duration?size/1024/duration:0)*1.5};
-}
-
 // The Korean sites (애니24, 링크애니) find a keyword only as it is spaced: "스파이패밀리" finds nothing of "스파이 패밀리".
 // A Korean query that found nothing is searched again by three pieces of it (its start, middle and end: three letters
 // each, two for a short query), and of what they find, the titles holding the whole query, spaces aside, are kept.
@@ -1048,7 +1012,8 @@ async function ohliEpisodeSubtitle(episode){
 // per tab (자막-sub, …); an episode page carries its HLS stream in player_aaaa.
 const LINKANI_WEB='https://linkani.tv';
 async function linkaniFetch(url){
-  const response=await net.fetch(url,{signal:AbortSignal.timeout(30000),headers:{'User-Agent':LINKKF_UA,Accept:'text/html,application/xhtml+xml','Accept-Language':'ko-KR,ko;q=0.9',Referer:`${LINKANI_WEB}/`}});
+  const options={signal:AbortSignal.timeout(30000),headers:{'User-Agent':LINKKF_UA,Accept:'text/html,application/xhtml+xml','Accept-Language':'ko-KR,ko;q=0.9',Referer:`${LINKANI_WEB}/`}};
+  const response=await fetch(url,{signal:options.signal}).catch(error=>{if(options.signal.aborted)throw error;return net.fetch(url,options)});
   if(!response.ok)throw new Error(`링크애니 HTTP ${response.status}`);
   return response.text();
 }
@@ -1290,7 +1255,7 @@ async function resolveStreamPage(targetUrl, referer = '', timeoutMs = 30000, { p
     // The key appears with the player; a page that never sets it is given up instead of waiting forever.
     if(isFlixCloud){const keyDeadline=Date.now()+15000;while(!flixPk&&!resolver.isDestroyed()&&Date.now()<keyDeadline){flixPk=await flixKey(resolver);if(!flixPk)await new Promise(resolve=>setTimeout(resolve,250))}if(!flixPk)throw new Error(resolver.isDestroyed()?'플레이어 창이 닫혀 복호화 키 탐색을 중단했습니다.':'FlixCloud 복호화 키를 찾지 못했습니다.');const headers={...lastHeaders,Referer:targetUrl,'User-Agent':ANDROID_WEBVIEW_UA};stream=flixVideo&&flixAudio?await createFlixAvProxyUrl(flixVideo,flixAudio,flixPk,headers):await createFlixProxyUrl(stream,flixPk,headers);}
     let subtitleUrl=subtitle,subtitlePath=null,subtitleAss=null;if(subtitle){try{const saved=subtitleResult(await saveRemoteSubtitle(subtitle,{referer:targetUrl,userAgent:browserUa,headers:lastHeaders}));subtitleUrl=saved.url;subtitlePath=saved.path;subtitleAss=saved.assUrl?{url:saved.assUrl,path:saved.assPath}:null}catch{/* Community subtitle fallback remains available. */}}
-    resolvedStreamHeaders.set(new URL(stream).host,{...lastHeaders,Referer:targetUrl});return {url:stream,subtitleUrl,subtitlePath,subtitleAss,subtitleTracks,headers:lastHeaders,referer:targetUrl};
+    return {url:stream,subtitleUrl,subtitlePath,subtitleAss,subtitleTracks,headers:lastHeaders,referer:targetUrl};
   } finally {signal?.removeEventListener('abort',stop);unhook();if(!resolver.isDestroyed())resolver.destroy();}
 }
 
@@ -1679,7 +1644,7 @@ async function anissiaByNative(native){
 }
 async function anissiaKoreanTitle(anime={},title=''){
   const info=await nativeInfo(anime),key=japaneseKey(info.native);if(key.length<2)return '';
-  const matching=items=>items.filter(item=>{const other=japaneseKey(item.original);return other&&(other===key||Math.min(other.length,key.length)>=5&&(other.startsWith(key)||key.startsWith(other)))});
+  const matching=items=>items.filter(item=>{const other=japaneseKey(item.original);return other&&(other===key||!/^(movie|film|ova|oad|special|music)$/i.test(info.format||anime.type)&&Math.min(other.length,key.length)>=5&&(other.startsWith(key)||key.startsWith(other)))});
   let hits=matching(await anissiaByNative(info.native).catch(()=>[]));
   if(!hits.length)hits=matching(await anissiaCatalog());
   if(!hits.length)return '';
@@ -1765,7 +1730,7 @@ async function resolveDisplayTitle(anime={}){
   // by the catalog index, or kept from before names said where they came from, is looked up again once (with a TMDB key).
   // A work kept without a Korean name from before Anissia was asked is looked up again once.
   const standalone=/^(movie|film|ova|oad|special|music)$/i.test(anime.type);
-  const stale=cached&&!hasHangul(title)&&(standalone&&!cached.exact||tmdbKey()&&(!cached.src||cached.src==='wikidata')||!cached.ko&&!cached.anissia);
+  const stale=cached&&!hasHangul(title)&&(standalone&&cached.exact!==2||tmdbKey()&&(!cached.src||cached.src==='wikidata')||!cached.ko&&!cached.anissia);
   if(cached&&!stale&&Date.now()-cached.time<DISPLAY_TITLE_TTL)return {key,ko:withSeason(cached.ko||'',title,anime.type),en:cached.en||''};
   const report={};
   const ko=hasHangul(title)?title:await displayKoreanTitle(title,anime,report).catch(()=>{report.unanswered=true;return ''});
@@ -1773,7 +1738,7 @@ async function resolveDisplayTitle(anime={}){
   const merged={ko:ko||(standalone?'':cached?.ko)||'',en:en||cached?.en||''};
   // A miss is kept for the week only when the lookup was answered: AniList's limit (30 requests a minute, easily met by
   // a page of cards) used to leave a work without its Korean name for seven days.
-  if(merged.ko||!report.unanswered){store[key]={...merged,src:'lookup',exact:standalone,anissia:true,time:Date.now()};saveDisplayTitles()}
+  if(merged.ko||!report.unanswered){store[key]={...merged,src:'lookup',exact:standalone?2:0,anissia:true,time:Date.now()};saveDisplayTitles()}
   merged.ko=withSeason(merged.ko,title,anime.type);
   return {key,...merged};
 }
@@ -2848,10 +2813,10 @@ app.whenReady().then(async () => {
     let playerUrl='';try{const root=await linkkfFetch(`https://emdlinkkf.5imgdarr.top/apilink2.php?data=${encodeURIComponent(episode.token)}`);const links=Array.isArray(root.data)?root.data:[];playerUrl=(links.find(x=>String(x.server).toUpperCase()==='NR-HD')||links[0]||{}).link||'';}catch{}
     if(!playerUrl)playerUrl=`${LINKKF_WEB}/up/${encodeURIComponent(episode.postId)}/watch/?slug=${encodeURIComponent(episode.slug)}`;return resolveStreamPage(playerUrl,`${LINKKF_WEB}/`,15000);
   },broadcast});
-  // A Miruro stream's playlists and segments (main window video requests) carry its Referer/Origin, and those hosts
-  // only allow their own site's origin, so the answer is opened to the player.
-  const playerMediaRequest=details=>Boolean(playerStreamHeaders)&&['xhr','media'].includes(details.resourceType)&&/^https?:/i.test(details.url)&&!details.url.startsWith(MIRURO_WEB)&&details.webContentsId!==undefined&&details.webContentsId===mainWindow?.webContents?.id;
-  session.defaultSession.webRequest.onBeforeSendHeaders({urls:['*://*/*']},(details,callback)=>{let headers=details.requestHeaders||{};const host=new URL(details.url).host,remembered=resolvedStreamHeaders.get(host)||(playerMediaRequest(details)?playerStreamHeaders:null);if(remembered){for(const [key,value] of Object.entries(remembered)){if(['referer','origin','user-agent','cookie','authorization'].includes(key.toLowerCase())&&value)headers[key]=value;}}callback({requestHeaders:headers});});
+  const playerMediaRequest = details => playerHeaders.matches(details, mainWindow?.webContents?.id);
+  session.defaultSession.webRequest.onBeforeSendHeaders({urls:['*://*/*']}, (details, callback) => {
+    callback({requestHeaders: playerHeaders.apply(details, mainWindow?.webContents?.id)});
+  });
   session.defaultSession.webRequest.onHeadersReceived({urls:['*://*/*']},(details,callback)=>{
     const directVideo=details.resourceType==='media'&&details.webContentsId===mainWindow?.webContents?.id&&/^https?:/i.test(details.url)&&!details.url.startsWith(MIRURO_WEB);
     if(!playerMediaRequest(details)&&!directVideo)return callback({});
@@ -2919,7 +2884,7 @@ app.whenReady().then(async () => {
     return { stats, related };
   });
   ipcMain.handle('linkkf:episodes', (_, postId) => linkkfServers(postId));
-  ipcMain.handle('linkkf:resolve', async (_, episode) => { playerStreamHeaders=null; return resolveLinkkfStream(episode); });
+  ipcMain.handle('linkkf:resolve', async (_, episode) => resolveLinkkfStream(episode));
   // Home rails, most popular first and only shows that already have episodes (early in a season most are still to
   // air): "2026 가을 신작" (this season; Re:Anime and Miruro filter their catalog by season and year, Animenosub its
   // list by season tag) and "방영 중" (airing now). Seasons follow the anime calendar (January winter, April spring,
@@ -3065,17 +3030,13 @@ app.whenReady().then(async () => {
     await Promise.all(Array.from({length:3},async()=>{while(next<items.length){const anime=items[next++];try{const {data,episodes}=await providerDetail(anime);results.push({mal_id:anime.mal_id,...libraryFacts(data,episodes)})}catch{/* later */}}}));
     return results;
   });
-  // The player's own resolves (downloads resolve in the background through resolveProviderEpisode directly).
-  ipcMain.handle('provider:resolve', async (_, episode) => {
-    playerStreamHeaders = null;
-    const stream = await resolveProviderEpisode(episode);
-    if (['miruro', 'ohli24'].includes(episode?.provider)) playerStreamHeaders = stream.headers || null;
-    return stream;
-  });
-  // 다음 화 미리 준비: the next episode's stream found while this one plays. playerStreamHeaders (the headers the player's
-  // requests get) belong to the episode playing, so they are set only when the prepared stream is played (stream:use).
+  ipcMain.handle('provider:resolve', (_, episode) => resolveProviderEpisode(episode));
   ipcMain.handle('provider:prepare', (_, episode) => episode?.resolveKind === 'linkkf' ? resolveLinkkfStream(episode) : resolveProviderEpisode(episode));
-  ipcMain.handle('stream:use', (_, episode, stream) => { playerStreamHeaders = ['miruro', 'ohli24'].includes(episode?.provider) ? stream?.headers || null : null; return true; });
+  ipcMain.handle('stream:use', (event, _, stream) => {
+    if (event.sender !== mainWindow?.webContents) return false;
+    playerHeaders.activate(stream);
+    return true;
+  });
   // The first segments of a stream made ready ahead, fetched now and held by the local proxy until it plays (FlixCloud
   // streams: the slow part of opening one, about 6 s, is its first segments). The playlists (video, and audio when it
   // is apart) are read through the proxy, which also notes where each segment sits for its fetching ahead later.

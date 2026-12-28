@@ -225,3 +225,15 @@ test('filtered updates use native update order and only matching recent episodes
   await h.browser.browse('miruro', { sort: 'year', year: '2026' });
   assert.equal(h.requests.at(-1).sort, '-started_on');
 });
+
+test('Linkkf DNS failures use the advertised Linkani taxonomy and keep its identifiers', async () => {
+  const { browser } = setup({linkkfTags: async () => { throw Object.assign(Error('offline'), {code:'LINKKF_DNS'}); }});
+  const taxonomy = await browser.facets('linkkf');
+  assert.equal(taxonomy.fallback, 'linkani');
+  assert.match(taxonomy.note, /링크애니/);
+  const result = await browser.browse('linkkf', {format:'TV'});
+  assert.equal(result.data[0].mal_id, 'linkani:tv');
+  assert.equal(result.note, taxonomy.note);
+  const other = setup({linkkfTags: async () => { throw Error('invalid taxonomy'); }});
+  await assert.rejects(other.browser.facets('linkkf'), /invalid taxonomy/);
+});

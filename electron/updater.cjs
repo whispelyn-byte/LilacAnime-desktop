@@ -18,11 +18,31 @@ const RELEASES = 'https://api.github.com/repos/whispelyn-byte/LilacAnime-desktop
 const RELEASE_API = `${RELEASES}/latest`;
 const MAC = process.platform === 'darwin', LINUX = process.platform === 'linux';
 // Linux: a .deb install (dpkg knows the package and the app runs from /opt) gets the new .deb installed through pkexec,
-// which asks for the password. A build run some other way (v0.5.53's AppImage) is pointed to the .deb instead.
+// which asks for the password. An AppImage updates in its own directory without root.
+const APPIMAGE = LINUX && process.arch === 'x64' && process.env.APPIMAGE;
+function replaceAppImage(target, installer, digest) {
+  const file = fs.realpathSync(target);
+  if (!digest || !/\.AppImage$/i.test(file)) throw new Error('AppImage 경로 또는 릴리스 해시를 확인할 수 없습니다.');
+  const dir = fs.mkdtempSync(path.join(path.dirname(file), '.lilac-update-'));
+  const staged = path.join(dir, 'update.AppImage');
+  try {
+    fs.copyFileSync(installer, staged, fs.constants.COPYFILE_EXCL);
+    const hash = crypto.createHash('sha256');
+    const fd = fs.openSync(staged, 'r'), buffer = Buffer.alloc(1024 * 1024);
+    try {
+      let size;
+      while ((size = fs.readSync(fd, buffer, 0, buffer.length, null))) hash.update(buffer.subarray(0, size));
+    } finally { fs.closeSync(fd); }
+    if (hash.digest('hex') !== digest) throw new Error('AppImage SHA-256 불일치');
+    fs.chmodSync(staged, (fs.statSync(file).mode & 0o777) | 0o700);
+    fs.renameSync(staged, file);
+  } finally { fs.rmSync(dir, {recursive: true, force: true}); }
+}
 const DEB = LINUX && process.execPath.startsWith('/opt/') && fs.existsSync('/var/lib/dpkg/info/lilacanime-desktop.list');
 // This build's installer among a release's files.
 function installerAsset(assets = []) {
   const named = test => assets.find(item => test(String(item.name || '')));
+  if (APPIMAGE) return named(name => name === 'LilacAnime-linux-x86_64.AppImage');
   if (LINUX) return named(name => new RegExp(`-linux-${process.arch === 'arm64' ? 'arm64' : 'amd64'}\\.deb$`, 'i').test(name));
   if (MAC) return named(name => new RegExp(`-mac-${process.arch}\\.dmg$`, 'i').test(name));
   return named(name => /\.exe$/i.test(name) && /setup/i.test(name)) || named(name => /\.exe$/i.test(name));
@@ -54,7 +74,7 @@ class Updater {
     let names = []; try { names = fs.readdirSync(dir); } catch { return 0; }
     let removed = 0;
     for (const name of names) {
-      const version = name.match(/^LilacAnime-Setup-(.+)\.(?:exe|dmg|deb)$/i)?.[1];
+      const version = name.match(/^LilacAnime-Setup-(.+)\.(?:exe|dmg|deb|AppImage)$/i)?.[1];
       if (!/\.part$/i.test(name) && !(version && !isNewer(version, this.app.getVersion()))) continue;
       try { fs.unlinkSync(path.join(dir, name)); removed++; } catch { /* in use */ }
     }
@@ -88,8 +108,8 @@ class Updater {
       // Whatever GitHub marks as Latest is installed when it differs from this build, even an older version
       // (a release can be rolled back by publishing it again).
       if (!latest || parseVersion(latest).join('.') === parseVersion(this.app.getVersion()).join('.')) return this.set({ status: 'latest', latest: latest || this.app.getVersion() });
-      if (!asset) throw new Error(MAC ? '릴리스에 이 Mac용 설치 파일(.dmg)이 없습니다.' : LINUX ? '릴리스에 이 Linux용 설치 파일(.deb)이 없습니다.' : '릴리스에 설치 파일(.exe)이 없습니다.');
-      if (LINUX && !DEB) throw new Error(`새 버전 v${latest}이 있습니다. Linux는 이제 .deb로 설치합니다. 릴리스 페이지에서 .deb를 받아 설치해 주세요.`);
+      if (!asset) throw new Error(APPIMAGE ? '릴리스에 x86_64 AppImage가 없습니다.' : MAC ? '릴리스에 이 Mac용 설치 파일(.dmg)이 없습니다.' : LINUX ? '릴리스에 이 Linux용 설치 파일(.deb)이 없습니다.' : '릴리스에 설치 파일(.exe)이 없습니다.');
+      if (LINUX && !DEB && !APPIMAGE) throw new Error(`새 버전 v${latest}이 있습니다. Linux는 이제 .deb로 설치합니다. 릴리스 페이지에서 .deb를 받아 설치해 주세요.`);
       this.asset = asset;
       this.set({ status: 'available', latest, notes: String(release.body || '').slice(0, 20000), url: release.html_url || '', size: Number(asset.size) || 0 });
       // Downloaded right away when updates are automatic; installing still waits for the user (it restarts the app).
@@ -112,7 +132,7 @@ class Updater {
       fs.mkdirSync(dir, { recursive: true });
       // The asset is always "LilacAnime-Setup.exe" (or the Mac's .dmg); the saved copy is named by the release, so an
       // older one is never overwritten while it may still be open.
-      const file = path.join(dir, `LilacAnime-Setup-${String(this.state.latest || 'update').replace(/[^\w.-]/g, '_')}${MAC ? '.dmg' : LINUX ? '.deb' : '.exe'}`);
+      const file = path.join(dir, `LilacAnime-Setup-${String(this.state.latest || 'update').replace(/[^\w.-]/g, '_')}${MAC ? '.dmg' : APPIMAGE ? '.AppImage' : LINUX ? '.deb' : '.exe'}`);
       const partial = `${file}.part`;
       this.set({ status: 'downloading', percent: 0 });
       try {
@@ -131,6 +151,7 @@ class Updater {
         // The file is run as an installer (silently, when the app closes): it must be the one the release names, byte
         // for byte. Its size alone said nothing of its contents.
         const expected = assetDigest(this.asset);
+        if (APPIMAGE && !expected) throw new Error('AppImage 해시가 없습니다.');
         if (expected && await fileSha256(partial) !== expected) throw new Error('설치 파일이 릴리스의 것과 다릅니다 (SHA-256 불일치).');
         fs.renameSync(partial, file);
         this.installer = file;
@@ -155,6 +176,17 @@ class Updater {
     if (MAC) {
       shell.openPath(this.installer).then(error => { if (error) this.installing = false; else if (relaunch) setTimeout(() => this.app.quit(), 300); });
       return true;
+    }
+    if (APPIMAGE) {
+      try {
+        replaceAppImage(APPIMAGE, this.installer, assetDigest(this.asset));
+        if (relaunch) { this.app.relaunch({execPath: APPIMAGE}); this.app.quit(); }
+        return true;
+      } catch (error) {
+        this.installing = false;
+        this.set({status: 'error', error: error.message});
+        return false;
+      }
     }
     // .deb: installed by apt (dpkg where there is no apt) as root through pkexec, which asks for the password in its own
     // window. The files under /opt are replaced while this one runs; it is started again once the install is done.
@@ -212,4 +244,4 @@ Updater.prototype.notes = async function notes() {
   return { version, notes: '', url: 'https://github.com/whispelyn-byte/LilacAnime-desktop/releases' };
 };
 
-module.exports = { Updater, isNewer, assetDigest, fileSha256 };
+module.exports = { replaceAppImage, Updater, isNewer, assetDigest, fileSha256 };

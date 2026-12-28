@@ -89,8 +89,8 @@ const continuePreview = (() => {
       let stream = null; try { stream = await streamFor(item); } catch { stream = null; }
       if (active !== preview) return;
       if (!stream || playerBusy() || !card.isConnected) return stop();
-      // Miruro's and 애니24's headers go with the stream now (nothing else is loaded, see streamFor).
-      if (!stream.own && ['miruro', 'ohli24'].includes(item.episode?.provider)) { await window.lilac.useEpisodeStream(item.episode, stream).catch(() => {}); if (active !== preview) return; }
+      if (!stream.own && (Object.keys(stream.headers || {}).length || stream.referer)) await window.lilac.useEpisodeStream(item.episode, stream).catch(() => {});
+      if (active !== preview || playerBusy()) return;
       show(preview, item, stream);
     }, REST);
   }

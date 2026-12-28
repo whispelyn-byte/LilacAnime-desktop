@@ -57,3 +57,17 @@ test('자동 업데이트 off: no scheduled check, no download on a manual check
   updater.state.status = 'ready'; updater.installOnQuit(); assert.equal(installs, 0);
   updater.setAuto(true); updater.installOnQuit(); assert.equal(installs, 1);
 });
+
+test('AppImage replacement preserves the old executable on a digest mismatch', async t => {
+  const { replaceAppImage } = require('../electron/updater.cjs');
+  const { temp } = fixture(t);
+  const target = path.join(temp, 'Lilac Anime.AppImage'), next = path.join(temp, 'next');
+  fs.writeFileSync(target, 'old', {mode:0o755});
+  fs.writeFileSync(next, 'verified');
+  assert.throws(() => replaceAppImage(target, next, 'invalid'), /SHA-256/);
+  assert.equal(fs.readFileSync(target, 'utf8'), 'old');
+  replaceAppImage(target, next, await fileSha256(next));
+  assert.equal(fs.readFileSync(target, 'utf8'), 'verified');
+  if (process.platform !== 'win32') assert.equal(fs.statSync(target).mode & 0o700, 0o700);
+  assert.deepEqual(fs.readdirSync(temp).sort(), ['Lilac Anime.AppImage','next']);
+});

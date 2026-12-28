@@ -35,6 +35,7 @@
 |---|---|
 | Windows 10 / 11 | **[LilacAnime-Setup.exe](https://github.com/whispelyn-byte/LilacAnime-desktop/releases/latest/download/LilacAnime-Setup.exe)** |
 | macOS | **[Apple Silicon](https://github.com/whispelyn-byte/LilacAnime-desktop/releases/latest/download/LilacAnime-mac-arm64.dmg)** · **[Intel](https://github.com/whispelyn-byte/LilacAnime-desktop/releases/latest/download/LilacAnime-mac-x64.dmg)** |
+| Linux (AppImage) | [x86_64](https://github.com/whispelyn-byte/LilacAnime-desktop/releases/latest/download/LilacAnime-linux-x86_64.AppImage) · 다운로드 후 실행 권한을 부여하세요. |
 | Linux (.deb) | **[x64](https://github.com/whispelyn-byte/LilacAnime-desktop/releases/latest/download/LilacAnime-linux-amd64.deb)** · **[arm64](https://github.com/whispelyn-byte/LilacAnime-desktop/releases/latest/download/LilacAnime-linux-arm64.deb)** |
 
 - **Windows:** 받은 파일을 실행해 설치합니다.
@@ -148,7 +149,7 @@
 ```powershell
 npm install
 npm start
-npm run dist        # Windows 설치 파일 (dist:mac → .dmg, dist:linux → .deb)
+npm run dist        # Windows 설치 파일 (dist:mac → .dmg, dist:linux → .deb 및 x64 AppImage)
 ```
 
 `v`로 시작하는 태그를 올리면 GitHub Actions가 모든 운영체제용 파일을 만들어 릴리즈 초안에 올립니다. 폴더: `electron/`(메인 프로세스) · `src/`(화면) · `scripts/`(빌드 보조).

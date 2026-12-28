@@ -45,6 +45,7 @@ function boot(t, { brokenVideos = false, invalidRoot = false, brokenStore = fals
     return module.exports;
   };
   vm.runInNewContext(fs.readFileSync(filename, 'utf8'), {
+    fetch: async () => { throw new Error('Unexpected network access during startup'); },
     require: name => name === 'electron' ? electron : name === './updater.cjs' ? load(path.resolve(__dirname, '../electron/updater.cjs')) : realRequire(name),
     process: { ...process, env: { ...process.env, LILAC_SMOKE_REANIME: '' } }, console, Buffer, URL, AbortSignal,
     __dirname: path.dirname(filename), setTimeout: () => ({ unref() {} }), clearTimeout() {}, setInterval: () => ({ unref() {} })

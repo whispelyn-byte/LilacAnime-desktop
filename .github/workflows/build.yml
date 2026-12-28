@@ -1,6 +1,6 @@
 # Builds the Windows installer, the macOS disk images (Apple Silicon and Intel) and the Linux x64 AppImage and .deb packages (x64, arm64).
 # - A pushed tag v* (e.g. v0.5.2): the files go to that tag's GitHub release. With no release yet a draft is made
-#   (write the notes and publish it); an existing one gets the .dmg and .deb files, and the .exe only when it has none yet
+#   (write the notes and publish it); an existing one gets the .dmg, .deb and .AppImage files, and the .exe only when it has none yet
 #   (one uploaded by hand is kept).
 # - Run by hand (Actions > Build > Run workflow): the files are kept as the run's artifacts only.
 name: Build
@@ -42,7 +42,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
       - run: npm ci
       # No Apple Developer certificate: the Mac app is signed ad hoc (package.json: mac.identity "-").

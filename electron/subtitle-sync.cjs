@@ -372,7 +372,13 @@ function createSubtitleSync({ userData, ffmpegPath, managedRoot, proxy = url => 
       fs.rmSync(venv, { recursive: true, force: true });
       await run(uv, ['venv', '--python', PYTHON_VERSION, '--managed-python', venv], { env: uvEnv() });
       status('ffsubsync 설치 중', 0.6);
-      await run(uv, ['pip', 'install', '--python', path.join(venv, WIN ? 'Scripts/python.exe' : 'bin/python'), `ffsubsync==${FFSUBSYNC_VERSION}`], { env: uvEnv() });
+      // auditok builds long fixture names under the uv cache. Keep Windows builds out of the nested profile.
+      const cache = WIN ? fs.mkdtempSync(path.join(os.tmpdir(), 'uv-')) : null;
+      try {
+        await run(uv, ['pip', 'install', '--python', path.join(venv, WIN ? 'Scripts/python.exe' : 'bin/python'), `ffsubsync==${FFSUBSYNC_VERSION}`], { env: cache ? { ...uvEnv(), UV_CACHE_DIR: cache } : uvEnv() });
+      } finally {
+        if (cache) fs.rmSync(cache, { recursive: true, force: true, maxRetries: 3 });
+      }
       if (!fs.existsSync(exe)) throw new Error('ffsubsync 설치를 마치지 못했습니다.');
       // uv itself is not needed to run ffsubsync (its Python stays: the venv runs on it).
       for (const dir of ['cache', 'uv']) fs.rmSync(path.join(root, dir), { recursive: true, force: true });

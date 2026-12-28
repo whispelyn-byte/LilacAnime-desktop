@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs'), path = require('node:path'), os = require('node:os');
 const { DesktopState } = require('../electron/desktop-state.cjs');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lilac-issue7-electron-'));
+app.disableHardwareAcceleration();
 app.setPath('userData', dir);
 let state, win;
 const icon=path.join(__dirname,'../build',process.platform==='win32'?'icon.ico':'icon.png');
@@ -12,7 +13,7 @@ process.on('uncaughtException', error => { console.error(error.stack); cleanup()
 process.on('unhandledRejection', error => { console.error(error.stack); cleanup(); app.exit(1); });
 app.whenReady().then(async () => {
   state = new DesktopState({ app, screen, Tray, Menu, nativeImage, icon, show() {} });
-  win = new BrowserWindow({ ...state.bounds(), show: false, webPreferences: { contextIsolation: false } }); state.attach(win);
+  win = new BrowserWindow({ ...state.bounds(), show: false, webPreferences: { contextIsolation: false, backgroundThrottling: false } }); state.attach(win);
   await win.loadURL('about:blank');
   const source = fs.readFileSync(path.join(__dirname, '../src/app.js'), 'utf8');
   win.webContents.on('console-message', event => { if(event.level==='error')console.error(event.message); });
@@ -44,6 +45,7 @@ app.whenReady().then(async () => {
   assert.equal(restored.bounds().width, normal.width);restored.beforeQuit();restored.tray.destroy();
   // Save only the settings with tray disabled before constructing another state in future checks.
   state.setTray(false);
+  await win.webContents.executeJavaScript('new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true))))');
   fs.mkdirSync(path.join(__dirname,'../dist'),{recursive:true});fs.writeFileSync(path.join(__dirname,'../dist/issue7-downloads.png'),(await win.webContents.capturePage()).toPNG());
   console.log(JSON.stringify({ ok: true, trayClose: true, windowBounds: normal, groupActions: result.calls, overflow: result.overflow }));
   cleanup(); app.exit(0);

@@ -344,6 +344,7 @@ test('a show is named by the Anissia entry of its Japanese title, season and sta
   assert.equal(await name('薬屋のひとりごと 第3期', '2026-10-02'), '약사의 혼잣말 3기');
   assert.equal(await name('薬屋のひとりごと 第2期', '2025-01-10'), '약사의 혼잣말 2기');
   assert.equal(await name('薬屋のひとりごと', '2023-10-22'), '약사의 혼잣말');
+  assert.equal(await name('薬屋のひとりごと 特別編', '2023-10-22', 'SPECIAL'), '', 'specials never inherit the series name');
   assert.equal(await name('劇場版 薬屋のひとりごと', '2026-12-11', 'MOVIE'), '극장판 약사의 혼잣말');
   assert.equal(await name('ホタルの嫁入り', '2026-10-03'), '반딧불이의 혼례');
   assert.equal(await name('らんま1/2 第3期', '2026-10-04'), '란마 1/2 (2024) 3기');

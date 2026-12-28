@@ -1,0 +1,25 @@
+name: Test
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run vendor
+      - run: npm test
+      - run: npm audit --audit-level=high
+      - name: Verify Linux release packaging
+        run: |
+          npm run dist:linux -- --publish never
+          test -s dist/LilacAnime-linux-amd64.deb
+          test -x dist/LilacAnime-linux-x86_64.AppImage

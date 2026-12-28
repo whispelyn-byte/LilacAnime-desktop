@@ -1,15 +1,15 @@
 // Read-only source smoke check (Electron preserves the Korean sites' TLS behavior):
 // node node_modules/electron/cli.js tests/catalog-filters.live.cjs
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
-const cheerio = require('cheerio'), zlib = require('node:zlib');
+const cheerio = require('cheerio');
 const electron = process.versions.electron ? require('electron') : null;
 const { createCatalogBrowser } = require('../electron/catalog-browser.cjs');
 const { createCatalogUpdates } = require('../electron/catalog-updates.cjs');
 const source = fs.readFileSync(path.join(__dirname, '../electron/main.cjs'), 'utf8');
-const ctx = vm.createContext({ cheerio, zlib, Buffer, URL, URLSearchParams, AbortController, AbortSignal, setTimeout, clearTimeout,
+const ctx = vm.createContext({ cheerio, Buffer, URL, URLSearchParams, AbortController, AbortSignal, setTimeout, clearTimeout,
   fetch, LINKKF_UA: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36',
   LINKKF_API: 'https://linkkf1.5imgdarr.top/api', LINKKF_WEB: 'https://linkkf.app', REANIME_WEB: 'https://reanime.cz', REANIME_ID: 'https://reanime.to', reanimeLive: url => String(url || '').replace(/^https?:\/\/(?:www\.)?reanime\.(?:to|cz)(?=[/?#]|$)/i, 'https://reanime.cz'),
-  ANIMENOSUB_WEB: 'https://animenosub.to', MIRURO_WEB: 'https://www.miruro.to', MIRURO_KEY: Buffer.from('miruro/catalog'),
+  ANIMENOSUB_WEB: 'https://animenosub.to', MIRURO_WEB: 'https://www.miruro.to',
   LINKANI_WEB: 'https://linkani.tv', OHLI24_WEB: 'https://a101.ohli24.com', OHLI24_ID: 'https://ani.ohli24.com', net: electron?.net || { fetch }
 });
 function add(name, oneLine = false) {
@@ -18,7 +18,7 @@ function add(name, oneLine = false) {
   const start = match.index, end = oneLine ? source.indexOf('\n', start) : source.indexOf('\n}', start) + 2;
   vm.runInContext(source.slice(start, end), ctx);
 }
-for (const name of ['linkkfFetch', 'linkkfImage', 'linkkfAnime', 'linkkfFilterTags', 'linkkfFilter', 'providerFetch', 'reanimeItems', 'animenosubList', 'miruroApi', 'miruroItem', 'linkaniFetch', 'linkaniItems', 'ohliFetch', 'ohliPage', 'ohliAnime', 'ohliBoard', 'ohliBrowse']) add(name);
+for (const name of ['linkkfFetch', 'linkkfImage', 'linkkfAnime', 'linkkfFilterTags', 'linkkfFilter', 'providerFetch', 'reanimeItems', 'animenosubList', 'miruroItem', 'linkaniFetch', 'linkaniItems', 'ohliFetch', 'ohliPage', 'ohliAnime', 'ohliBoard', 'ohliBrowse']) add(name);
 for (const name of ['absoluteUrl', 'miruroText', 'ohliAiring']) add(name, true);
 vm.runInContext(source.match(/^const ohliText=.*$/m)[0], ctx);
 vm.runInContext(source.match(/^const ohliInfo=.*$/m)[0], ctx);
@@ -34,7 +34,10 @@ async function liveMiruroApi(name, params) {
   try { return await ctx.miruroApi(name, params); } catch (error) { throw new Error(`${name} ${JSON.stringify(params || {}).slice(0, 400)}: ${error.message}`); }
 }
 (async () => {
-  if (electron) await electron.app.whenReady();
+  if (electron) {
+    await electron.app.whenReady();
+    ctx.miruroApi = require('../electron/miruro-client.cjs').createMiruroApi(require('../electron/miruro-browser.cjs').createMiruroBrowser(electron));
+  }
   if (process.argv.includes('--remaining-advanced')) {
     const tasks = [
       ['reanime', { genre: 'Fantasy', format: 'TV', year: '2025', status: 'Finished', country: 'JP', tag: 'Magic', audio: 'dub', rating: 'PG-13' }],
@@ -214,7 +217,7 @@ async function liveMiruroApi(name, params) {
           if (provider === 'reanime' && request.genre && !item.genres.some(genre => genre.name === request.genre)) throw new Error('Returned an item outside the selected genre');
         }
       }
-      console.log(JSON.stringify({ provider, facets: { genres: facets.genres.length, formats: facets.formats, year: facets.year, season: facets.season }, request, count: first.data.length, total: first.total, nextOffset: first.nextOffset, done: first.done, samples: first.data.slice(0, 3).map(item => ({ title: item.title, type: item.type, year: item.year, season: item.season, genres: item.genres })) }));
+      console.log(JSON.stringify({ provider, fallback: first.fallback, facets: { genres: facets.genres.length, formats: facets.formats, year: facets.year, season: facets.season }, request, count: first.data.length, total: first.total, nextOffset: first.nextOffset, done: first.done, samples: first.data.slice(0, 3).map(item => ({ title: item.title, type: item.type, year: item.year, season: item.season, genres: item.genres })) }));
     } catch (error) { console.log(JSON.stringify({ provider, error: error.message, cause: error.cause?.code })); process.exitCode = 1; }
   }));
 })().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => { if (electron) electron.app.exit(process.exitCode || 0); });

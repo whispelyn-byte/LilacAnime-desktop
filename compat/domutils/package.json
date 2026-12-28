@@ -1,0 +1,10 @@
+{
+  "name": "domutils",
+  "version": "4.1.2-compat.1",
+  "private": true,
+  "main": "index.cjs",
+  "dependencies": {
+    "domutils-modern": "npm:domutils@4.1.2",
+    "domhandler": "^6.0.0"
+  }
+}

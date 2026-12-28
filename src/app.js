@@ -597,8 +597,9 @@ async function resolveIntoPlayer(resolver,name,context={},subtitleTitle='',episo
     // A stream made ready ahead (다음 화 미리 준비 > 영상) is played when it still answers, else found again.
     const ready=context.episode&&!context.miruroFailedServers?.length?preparedStreams.get(episodeRef(context.episode)):null;if(context.episode){preparedStreams.delete(episodeRef(context.episode));if(preparedNext===episodeRef(context.episode))preparedNext=null}
     const prepared=ready&&!downloaded&&await window.lilac.streamAlive(ready.url,ready.headers||{}).catch(()=>false)?ready:null;if(requestId!==playbackRequestId)return;
-    if(prepared)await window.lilac.useEpisodeStream(context.episode,prepared);
     const stream=downloaded?.status==='completed'?{...await window.lilac.playDownload(downloaded.id),downloaded:true}:prepared||(['animenosub','miruro'].includes(context.episode?.provider)?await resolveWithVideoServer(context.episode,koreanSearch,context.anime,context.miruroFailedServers||[]):await resolver());
+    if(requestId!==playbackRequestId)return;
+    await window.lilac.useEpisodeStream(context.episode,stream.downloaded?null:stream);
     if(requestId!==playbackRequestId)return;
     const offlineEpisodes=downloaded?.status==='completed'?downloadedSeries(downloaded):[];
     play(stream.url,name,{...context,seriesEpisodes:offlineEpisodes.length?offlineEpisodes:context.seriesEpisodes,streamHeaders:stream.headers||{},offline:Boolean(downloaded?.status==='completed'),hls:Boolean(stream.hls)});

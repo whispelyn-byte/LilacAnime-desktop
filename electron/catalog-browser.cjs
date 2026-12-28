@@ -62,7 +62,13 @@ function createCatalogBrowser(deps) {
         ].filter(field => field.options.length) };
     }
     if (provider === 'linkkf') {
-      const tags = await deps.linkkfTags();
+      let tags;
+      try { tags = await deps.linkkfTags(); }
+      catch (error) {
+        if (error.code !== 'LINKKF_DNS') throw error;
+        const fallback = await facets('linkani');
+        return { ...fallback, fallback: 'linkani', note: 'Linkkf에 연결할 수 없어 링크애니의 분류와 작품을 표시합니다.' };
+      }
       if (!tags.genres?.length && !tags.formats?.length && !tags.years?.length) throw new Error('Linkkf 분류를 불러오지 못했습니다.');
       const convert = list => (list || []).map(tag => option(tag.id, tag.name));
       return { ...base, genres: convert(tags.genres), formats: convert(tags.formats), year: Boolean(tags.years?.length), yearOptions: convert(tags.years), note: '연도는 Linkkf의 분류를 따릅니다. 별도의 분기 정보는 제공하지 않습니다.' };
@@ -106,6 +112,10 @@ function createCatalogBrowser(deps) {
   }
   async function browse(provider, request = {}) {
     const taxonomy = await facets(provider), genre = String(request.genre || ''), format = String(request.format || ''), year = String(request.year || ''), season = String(request.season || '');
+    if (taxonomy.fallback) {
+      const result = await browse(taxonomy.fallback, request);
+      return { ...result, note: taxonomy.note, fallback: taxonomy.fallback };
+    }
     if (genre && !taxonomy.genres.some(item => item.value === genre)) throw new Error('장르를 다시 선택해 주세요.');
     if (format && !taxonomy.formats.some(item => item.value === format)) throw new Error('작품 형태를 다시 선택해 주세요.');
     if (year && (!taxonomy.year || (taxonomy.yearOptions.length ? !taxonomy.yearOptions.some(item => item.value === year) : !/^\d+$/.test(year) || Number(year) <= 0))) throw new Error('연도를 다시 선택해 주세요.');
